@@ -4,9 +4,15 @@
 """Configuration for the multispack build.
 
 This mirrors the ``: "${VAR:=default}"`` block at the top of ``multispack.sh``
-so that ``mspack`` and the shell agree on every value.  Precedence, lowest to
-highest: built-in defaults -> ``multispack.conf`` (the same simple shell
-KEY=VALUE file the script sources) -> process environment.
+so that ``mspack`` and the shell agree on every value.
+
+The *root* is the directory holding ``bin/ config/ containers/ tests/`` and
+``multispack.sh``.  By default it is the copy shipped inside this package
+(:data:`BUNDLED_ROOT`), which may be installed read-only, so nothing is ever
+written there: outputs default to the invocation directory instead.
+
+Precedence, lowest to highest: built-in defaults -> ``multispack.conf`` (the
+same simple shell KEY=VALUE file the script sources) -> process environment.
 
 Only the simple ``KEY=VALUE`` / ``KEY='VALUE'`` subset of shell is understood in
 the conf file (with ``${VAR}`` expansion against already-resolved values); that
@@ -19,7 +25,10 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .survey import load_catalog
+from .survey import catalog_path, load_catalog
+
+# The multispack root shipped as package data.
+BUNDLED_ROOT = Path(__file__).resolve().parent / "data"
 
 # Used only when no catalog is available (e.g. a bare test root without
 # config/distros.yaml) and no explicit BUILDER_BASE was given.
@@ -62,8 +71,13 @@ DEFAULTS: dict[str, str | None] = {
     "VALIDATORS": "alma8 alma9 debian12 debian13 sles15 alpine",
     "DEVEL_VALIDATORS": "alma8-devel alma9-devel debian12-devel debian13-devel sles15-devel",
     "MAKENV_IMAGE": "builder",
-    "DEPLOY_DIR": None,                      # $HERE/deploy
-    "SPAXI_SRC": None,                       # $HERE/python/spaxi
+    # These two default under the root when one is given explicitly, else under
+    # the invocation directory (the bundled root is never written to).
+    "DEPLOY_DIR": None,                      # deploy
+    "SPAXI_SRC": None,                       # python/spaxi
+    # The distro catalog.  Default: <root>/config/distros.yaml.  Point it at the
+    # refreshed copy that `mspack survey probe` writes.
+    "DISTROS_YAML": None,
     # Where phase records/logs go (bind-mounted at /multispack/meta).  Default:
     # ./meta under the directory mspack is INVOKED from (not the multispack
     # root), so a project driving mspack with its own --conf keeps its own
@@ -107,19 +121,29 @@ def parse_conf(text: str) -> dict[str, str]:
     return out
 
 
-def find_root(start: Path | None = None) -> Path:
-    """Locate the multispack repo root (dir holding multispack.sh).
-
-    Honors ``$MULTISPACK_ROOT``; otherwise walks up from ``start`` (cwd).
-    """
+def find_root() -> Path:
+    """The multispack root: ``$MULTISPACK_ROOT``, else the bundled one."""
     env = os.environ.get("MULTISPACK_ROOT")
-    if env:
-        return Path(env).resolve()
-    cur = (start or Path.cwd()).resolve()
+    return Path(env).resolve() if env else BUNDLED_ROOT
+
+
+def find_conf(root: Path) -> Path | None:
+    """The default ``multispack.conf``.
+
+    An explicit root supplies its own.  With the bundled root it is the nearest
+    one in the invocation directory or its parents (None if there is none).
+    """
+    if root != BUNDLED_ROOT:
+        return root / "multispack.conf"
+    cur = Path.cwd().resolve()
     for cand in (cur, *cur.parents):
-        if (cand / "multispack.sh").is_file():
-            return cand
-    return cur
+        if (cand / "multispack.conf").is_file():
+            return cand / "multispack.conf"
+    return None
+
+
+def _state_dir(root: Path) -> Path:
+    return Path.cwd() if root == BUNDLED_ROOT else root
 
 
 @dataclass
@@ -129,6 +153,7 @@ class Config:
     root: Path
     values: dict[str, str] = field(default_factory=dict)
     distro: dict = field(default_factory=dict)   # resolved BASE_DISTRO catalog entry
+    conf: Path | None = None                     # the conf file read, if any
 
     # -- construction -------------------------------------------------------
     @classmethod
@@ -137,9 +162,11 @@ class Config:
         root = (root or find_root()).resolve()
         vals: dict[str, str] = {k: (v if v is not None else "")
                                 for k, v in DEFAULTS.items()}
-        conf_path = conf if conf is not None else root / "multispack.conf"
-        if conf_path and Path(conf_path).is_file():
-            for k, v in parse_conf(Path(conf_path).read_text()).items():
+        conf_path = Path(conf) if conf is not None else find_conf(root)
+        if conf_path and not conf_path.is_file():
+            conf_path = None
+        if conf_path:
+            for k, v in parse_conf(conf_path.read_text()).items():
                 if k in DEFAULTS:
                     vals[k] = v
         for k in DEFAULTS:                       # environment wins
@@ -154,7 +181,14 @@ class Config:
         # pin-by-digest workflow keeps working; otherwise it is the distro's
         # image.  A named-but-unknown BASE_DISTRO with a real catalog is a hard
         # error; with no catalog (bare test roots) we fall back to AlmaLinux 8.
-        catalog = load_catalog(root)
+        if vals.get("DISTROS_YAML"):
+            distros = Path.cwd() / Path(vals["DISTROS_YAML"]).expanduser()
+            if not distros.is_file():        # explicit, so do not fall back
+                raise FileNotFoundError(f"DISTROS_YAML: no such file: {distros}")
+        else:
+            distros = catalog_path(root)
+        vals["DISTROS_YAML"] = str(distros)
+        catalog = load_catalog(root, distros)
         entry = catalog.get(vals.get("BASE_DISTRO", "")) or {}
         if not vals.get("BUILDER_BASE"):
             if entry.get("image"):
@@ -162,7 +196,7 @@ class Config:
             elif catalog and vals.get("BASE_DISTRO"):
                 raise ValueError(
                     f"BASE_DISTRO '{vals['BASE_DISTRO']}' is not in "
-                    f"{root}/config/distros.yaml; pick a known distro "
+                    f"{distros}; pick a known distro "
                     f"(mspack survey table) or set BUILDER_BASE explicitly")
             else:
                 vals["BUILDER_BASE"] = _FALLBACK_BUILDER_BASE
@@ -171,12 +205,12 @@ class Config:
         if not vals.get("CVMFS_ROOT"):
             vals["CVMFS_ROOT"] = f"/cvmfs/{vals['CVMFS_HOST']}"
         if not vals.get("DEPLOY_DIR"):
-            vals["DEPLOY_DIR"] = str(root / "deploy")
+            vals["DEPLOY_DIR"] = str(_state_dir(root) / "deploy")
         if not vals.get("SPAXI_SRC"):
-            vals["SPAXI_SRC"] = str(root / "python" / "spaxi")
+            vals["SPAXI_SRC"] = str(_state_dir(root) / "python" / "spaxi")
         meta = Path(os.path.expanduser(vals.get("META_DIR") or "meta"))
         vals["META_DIR"] = str(meta if meta.is_absolute() else Path.cwd() / meta)
-        return cls(root=root, values=vals, distro=entry)
+        return cls(root=root, values=vals, distro=entry, conf=conf_path)
 
     # -- typed accessors ----------------------------------------------------
     def __getitem__(self, key: str) -> str:
@@ -188,6 +222,20 @@ class Config:
     @property
     def engine(self) -> str:
         return self.values["ENGINE"]
+
+    @property
+    def is_bundled(self) -> bool:
+        """True when using the root shipped inside the package."""
+        return self.root == BUNDLED_ROOT
+
+    @property
+    def state_dir(self) -> Path:
+        """Where root-relative outputs go; never the bundled root."""
+        return _state_dir(self.root)
+
+    @property
+    def distros_yaml(self) -> Path:
+        return Path(self.values["DISTROS_YAML"])
 
     @property
     def cvmfs_root(self) -> str:

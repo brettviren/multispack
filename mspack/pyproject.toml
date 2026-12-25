@@ -25,6 +25,11 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+namespaces = false      # data/ holds scripts, not packages
+
+# The multispack root mspack uses by default: scripts, Containerfiles, configs.
+[tool.setuptools.package-data]
+mspack = ["data/**/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

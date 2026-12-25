@@ -5,3 +5,9 @@ build/
 src/*.egg-info/
 __pycache__/
 .pytest_cache/
+.claude
+# Default outputs when run from here (META_DIR, DEPLOY_DIR), and the default
+# location of a spaxi checkout (SPAXI_SRC).
+/meta/
+/deploy/
+/python/

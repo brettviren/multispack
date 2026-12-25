@@ -20,7 +20,7 @@ env's roots (plus any ``--spec``) and carries the env's activation, so a whole
 stack installs with one ``micromamba create ... NAME``.
 
 scp-target draining is not ported here -- for a remote target use
-`multispack.sh conda-export host:path`.
+`mspack legacy conda-export host:path`.
 """
 
 import os

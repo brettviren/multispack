@@ -87,14 +87,25 @@ def default_tag(cfg: Config, env: str) -> str:
 
 
 def _git_commit(root: Path) -> str:
+    """The commit of the checkout holding ``root``, else the mspack version.
+
+    An installed mspack may sit in a venv inside some unrelated repository, so
+    the root's files must be tracked for the enclosing commit to describe them.
+    """
+    from . import __version__
     try:
+        tracked = subprocess.run(["git", "-C", str(root), "ls-files",
+                                  "--error-unmatch", "multispack.sh"],
+                                 capture_output=True).returncode == 0
+        if not tracked:
+            return f"mspack-{__version__}"
         head = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"],
                               capture_output=True, text=True).stdout.strip()
         dirty = subprocess.run(["git", "-C", str(root), "status", "--porcelain",
                                 "--untracked-files=no"],
                                capture_output=True, text=True).stdout.strip()
-    except OSError:
-        return "unknown"
+    except OSError:                            # no git on this host
+        return f"mspack-{__version__}"
     return (head or "unknown") + ("-dirty" if dirty else "")
 
 

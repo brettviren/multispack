@@ -7,6 +7,8 @@ Parses options, resolves configuration and delegates to the phase / deploy
 modules.  It carries no build logic itself.
 """
 
+import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -15,7 +17,7 @@ import click
 from . import deploy, phases
 from . import image as image_mod
 from . import survey as survey_mod
-from .config import Config
+from .config import BUNDLED_ROOT, Config
 from .container import ContainerError, Engine
 from .deploy.base import DeployRequest
 
@@ -41,10 +43,13 @@ class App:
 
 @click.group(context_settings=CONTEXT_SETTINGS)
 @click.option("--root", type=click.Path(file_okay=False), default=None,
-              help="multispack repo root (default: found by walking up, or "
-                   "$MULTISPACK_ROOT).")
+              help="Use this multispack root (dir with bin/ config/ containers/ "
+                   "tests/) instead of the one shipped with mspack; also "
+                   "$MULTISPACK_ROOT.")
 @click.option("--conf", type=click.Path(dir_okay=False), default=None,
-              help="Path to multispack.conf (default: <root>/multispack.conf).")
+              help="Path to multispack.conf (default: the nearest one in the "
+                   "current directory or its parents; with --root, "
+                   "<root>/multispack.conf).")
 @click.option("--engine", default=None,
               help="Container engine override (default: config ENGINE).")
 @click.option("--base-distro", default=None,
@@ -60,8 +65,11 @@ class App:
 @click.pass_context
 def cli(ctx, root, conf, engine, base_distro, meta_dir, dry_run):
     """mspack: build and deploy the multispack Strategy B Spack stack."""
-    ctx.obj = App(root, conf, engine, dry_run, base_distro=base_distro,
-                  meta_dir=meta_dir)
+    try:
+        ctx.obj = App(root, conf, engine, dry_run, base_distro=base_distro,
+                      meta_dir=meta_dir)
+    except (OSError, ValueError) as err:
+        _fail(str(err))
 
 
 def _fail(msg: str):
@@ -272,7 +280,8 @@ def survey(ctx, as_json):
     a stack built on each glibc floor can run on).
     """
     if ctx.invoked_subcommand is None:
-        catalog = survey_mod.load_catalog(ctx.obj.cfg.root)
+        cfg = ctx.obj.cfg
+        catalog = survey_mod.load_catalog(cfg.root, cfg.distros_yaml)
         click.echo(survey_mod.report(catalog, as_json=as_json))
 
 
@@ -281,24 +290,41 @@ def survey(ctx, as_json):
 @click.pass_context
 def survey_table(ctx, as_json):
     """Print the raw distro catalog (glibc, default gcc, image, EOL, ...)."""
-    catalog = survey_mod.load_catalog(ctx.obj.cfg.root)
+    cfg = ctx.obj.cfg
+    catalog = survey_mod.load_catalog(cfg.root, cfg.distros_yaml)
     click.echo(survey_mod.table(catalog, as_json=as_json))
 
 
 @survey.command("probe")
 @click.argument("names", nargs=-1)
+@click.option("-o", "--output", default=None, type=click.Path(dir_okay=False),
+              help="write the refreshed catalog here (default: in place, or "
+                   "./distros.yaml when reading the catalog shipped with mspack).")
 @click.pass_context
-def survey_probe(ctx, names):
+def survey_probe(ctx, names, output):
     """Refresh glibc/gcc by pulling each distro image and reading it.
 
-    NAMES limits the probe to those catalog keys (default: all).  Rewrites the
-    probed fields into config/distros.yaml, preserving its comments.
+    NAMES limits the probe to those catalog keys (default: all).  If anything
+    changed, writes the updated catalog, preserving its comments.  Set
+    DISTROS_YAML (conf or environment) to use a catalog written elsewhere.
     """
+    cfg = ctx.obj.cfg
+
     def _do():
-        results = survey_mod.probe(ctx.obj.cfg.root, ctx.obj.engine,
-                                   list(names) or None)
+        src = cfg.distros_yaml
+        out = Path(output) if output else src
+        if not output and src == survey_mod.catalog_path(BUNDLED_ROOT):
+            out = Path.cwd() / "distros.yaml"
+            if out.exists():
+                raise FileExistsError(
+                    f"survey probe: {out} exists; set DISTROS_YAML to it to "
+                    f"refresh it in place, or give --output")
+        results = survey_mod.probe(cfg.root, ctx.obj.engine, list(names) or None,
+                                   path=src, out=out)
         for r in results:
             click.echo(f"  {r['key']:<12} {r.get('status', '')}")
+        if out != src and out.is_file():
+            click.echo(f"wrote {out}; set DISTROS_YAML={out} to use it")
     _run(_do)
 
 
@@ -312,8 +338,35 @@ def config_cmd(ctx, key):
         click.echo(cfg.get(key))
         return
     click.echo(f"# root: {cfg.root}")
+    click.echo(f"# conf: {cfg.conf or '(none)'}")
     for k in sorted(cfg.values):
         click.echo(f"{k}={cfg.values[k]}")
+
+
+@cli.command("legacy", add_help_option=False, context_settings=dict(
+    ignore_unknown_options=True, allow_interspersed_args=False))
+@click.argument("args", nargs=-1, type=click.UNPROCESSED)
+@click.pass_context
+def legacy(ctx, args):
+    """Run multispack.sh, for the commands mspack has not ported.
+
+    These include cache-export, cache-client, conda-export to a remote host,
+    the ROOT pipeline (concretize, stack, ..., validate), viewgroups, sbom,
+    report, status, shell and runenv.  The script gets mspack's resolved
+    configuration.  `mspack legacy help` lists every command.
+    """
+    cfg = ctx.obj.cfg
+    argv = ["bash", str(cfg.root / "multispack.sh"), *args]
+    if ctx.obj.engine.dry_run:
+        click.echo("[dry-run] " + " ".join(argv), err=True)
+        return
+    env = dict(os.environ)
+    env.update(cfg.values)
+    env["ENGINE"] = ctx.obj.engine.engine
+    # The script lets its conf override the environment; ours is already merged.
+    env["MULTISPACK_CONF"] = os.devnull
+    env["MULTISPACK_TOP"] = str(cfg.state_dir)
+    sys.exit(subprocess.run(argv, env=env).returncode)
 
 
 def main():

@@ -8,6 +8,9 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# The tree holding the user's env files (viewgroups mounts it read-write).  Set by
+# `mspack legacy`, where HERE is package data and must not be written to.
+MULTISPACK_TOP="${MULTISPACK_TOP:-$HERE}"
 CONF="${MULTISPACK_CONF:-$HERE/multispack.conf}"
 # shellcheck disable=SC1090
 [ -f "$CONF" ] && . "$CONF"
@@ -455,8 +458,8 @@ cmd_viewgroups() {
     # Translate a host path under the repo to its /ms-repo mount location.
     to_ctr() {
         local p; p="$(cd "$(dirname "$1")" 2>/dev/null && pwd)/$(basename "$1")"
-        case "$p" in "$HERE"/*) printf '/ms-repo/%s\n' "${p#"$HERE"/}" ;;
-            *) die "viewgroups: path must live under the repo ($HERE): $1" ;; esac
+        case "$p" in "$MULTISPACK_TOP"/*) printf '/ms-repo/%s\n' "${p#"$MULTISPACK_TOP"/}" ;;
+            *) die "viewgroups: path must live under $MULTISPACK_TOP: $1" ;; esac
     }
     [ -e "$env" ] || die "viewgroups: no such path: $env"
     local img="${IMG_PREFIX}/${image}:${IMG_TAG}"
@@ -476,7 +479,7 @@ cmd_viewgroups() {
     # Quote the tool argv so `sh -lc` (after sourcing setup-env) runs it verbatim.
     local q="" a; for a in "${args[@]}"; do q+=" $(printf '%q' "$a")"; done
     "$ENGINE" run --rm -i "${_v[@]}" "${_e[@]}" \
-        -v "${HERE}:/ms-repo${SEL}" \
+        -v "${MULTISPACK_TOP}:/ms-repo${SEL}" \
         "$img" /bin/sh -lc '. "$CVMFS_ROOT/spack/share/spack/setup-env.sh"; export SPACK_ROOT="$CVMFS_ROOT/spack"; exec'"$q"
 }
 

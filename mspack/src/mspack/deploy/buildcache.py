@@ -10,7 +10,7 @@ copy is kept.
 
 STATUS: scaffold.  The destination parsing and the plan below are in place; the
 container-side copy/push is being ported from the shell (which remains the
-working implementation in the meantime -- run ``multispack.sh cache-export``).
+working implementation in the meantime -- run ``mspack legacy cache-export``).
 """
 
 from . import register
@@ -24,4 +24,4 @@ class BuildcacheDeploy(DeployMethod):
     def run(self, cfg, engine, request: DeployRequest) -> None:
         raise NotImplementedError(
             "buildcache export is not yet ported to mspack; use "
-            "`multispack.sh cache-export` (see docs/deploy.md)")
+            "`mspack legacy cache-export` (see docs/deploy.md)")

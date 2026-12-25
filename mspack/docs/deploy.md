@@ -23,14 +23,14 @@ Ship the relocatable binary tarballs; the user's own Spack pulls and relocates t
 
 ```sh
 # whole cache -> a local dir, then serve it
-./multispack.sh cache-export deploy/buildcache
+mspack legacy cache-export deploy/buildcache
 (cd deploy/buildcache && python3 -m http.server 8080)
 
 # just one environment's packages
-./multispack.sh cache-export --env largroups deploy/lg
+mspack legacy cache-export --env largroups deploy/lg
 
 # only the concrete closures of some seed specs (needs --env for the recipe repos)
-./multispack.sh cache-export --env largroups --spec larwirecell --spec wire-cell-toolkit deploy/wc
+mspack legacy cache-export --env largroups --spec larwirecell --spec wire-cell-toolkit deploy/wc
 ```
 
 `cache-export` copies the whole cache with a fast content-addressed copy (`cp -an`
@@ -43,8 +43,8 @@ instead of a directory.  The full cache is **tar-streamed through ssh** — it n
 lands on a local filesystem:
 
 ```sh
-./multispack.sh cache-export deploy@web:/srv/multispack/buildcache          # whole cache, streamed
-./multispack.sh cache-export --env largroups --spec larwirecell deploy@web:/srv/wc   # subset, streamed
+mspack legacy cache-export deploy@web:/srv/multispack/buildcache          # whole cache, streamed
+mspack legacy cache-export --env largroups --spec larwirecell deploy@web:/srv/wc   # subset, streamed
 ```
 
 (You need working ssh to `host`.  A `--env`/`--spec` subset is staged bounded in the
@@ -53,7 +53,7 @@ work volume, then streamed; the whole cache streams straight from the volume.)
 ### Consumer
 
 ```sh
-./multispack.sh cache-client http://web:8080 ~/mspack-client
+mspack legacy cache-client http://web:8080 ~/mspack-client
 # get a Spack matching the ref this prints (SPACK_REF), put `spack` on PATH, then:
 source ~/mspack-client/setup.sh
 spack mirror list                              # 'multispack' -> http://web:8080
@@ -84,23 +84,23 @@ tooling (`pixi`) and never sees Spack.  Uses your `spaxi` (`$SPAXI_SRC`, default
 
 ```sh
 # a whole environment's packages -> a conda channel, then serve it
-./multispack.sh conda-export --env largroups deploy/channel
+mspack legacy conda-export --env largroups deploy/channel
 (cd deploy/channel && python3 -m http.server 8080)
 
 # explicit specs (qualify with /hash if ambiguous)
-./multispack.sh conda-export --spec wire-cell-toolkit --spec larwirecell deploy/channel
+mspack legacy conda-export --spec wire-cell-toolkit --spec larwirecell deploy/channel
 
 # EVERYTHING installed (the whole store) -- all specs are handed to ONE spaxi
 # process (via --specs-from -); per-spec failures are reported, not fatal.
-./multispack.sh conda-export --jobs 0 deploy/channel
+mspack legacy conda-export --jobs 0 deploy/channel
 
 # straight to another host -- packages are drained to the remote *during*
 # conversion (rsync), so no full local copy is kept
-./multispack.sh conda-export --env largroups bviren@web:/srv/www/spaxi
+mspack legacy conda-export --env largroups bviren@web:/srv/www/spaxi
 
 # turn up parallelism and spaxi's logging (a file sink is a container path;
 # /out is the channel dir, so this log lands beside it on the host)
-./multispack.sh conda-export --jobs 0 -L debug -l /out/convert.log deploy/channel
+mspack legacy conda-export --jobs 0 -L debug -l /out/convert.log deploy/channel
 ```
 
 `--jobs`/`-j` is spaxi's parallelism budget: the whole batch of specs (deduped by

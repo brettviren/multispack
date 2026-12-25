@@ -13,7 +13,7 @@
 #   2. `mspack survey table`   -- this catalog as a table.
 #   3. `mspack survey probe`   -- MECHANICALLY refresh glibc/gcc by pulling each
 #                                 `image` and reading it (getconf/ldd + the pkg
-#                                 manager); rewrites the probed fields in place.
+#                                 manager); writes an updated catalog.
 #   4. base-distro resolution  -- `BASE_DISTRO=<key>` (config/CLI) resolves
 #                                 `image` (-> BUILDER_BASE) and `pkg_manager`
 #                                 (-> which builder Containerfile) from here.

@@ -3,7 +3,8 @@
 
 """The Linux distribution survey.
 
-Reads the curated catalog at ``config/distros.yaml`` (glibc, default gcc,
+Reads the curated catalog ``config/distros.yaml`` of the multispack root, or the
+file named by ``DISTROS_YAML`` (glibc, default gcc,
 package family/manager, official image, EOL per distro release) and turns it
 into two things:
 
@@ -15,7 +16,7 @@ into two things:
 
 It also drives ``mspack survey probe``: pull each distro's official image and
 read glibc (and, best-effort, the default gcc) straight from it, then write the
-refreshed values back into ``distros.yaml`` while preserving its comments.
+refreshed values back out while preserving the catalog's comments.
 
 The same catalog is the lookup table behind ``BASE_DISTRO`` in
 :mod:`mspack.config`, so this module deliberately imports nothing from there.
@@ -36,14 +37,16 @@ def catalog_path(root: Path) -> Path:
     return root.joinpath(*_CATALOG_REL)
 
 
-def load_doc(root: Path):
+def load_doc(root: Path, path: Path | None = None):
     """Round-trip-load the whole catalog document (comments preserved).
+
+    ``path`` overrides the root's own catalog.
 
     Returns ``None`` if the file is missing or unparseable -- callers that only
     need the data use :func:`load_catalog`; the round-trip doc is for ``probe``,
     which writes it back.
     """
-    path = catalog_path(root)
+    path = path or catalog_path(root)
     if not path.is_file():
         return None
     try:
@@ -52,9 +55,9 @@ def load_doc(root: Path):
         return None
 
 
-def load_catalog(root: Path) -> dict:
+def load_catalog(root: Path, path: Path | None = None) -> dict:
     """The ``distros:`` map as a plain dict (empty if the catalog is absent)."""
-    doc = load_doc(root)
+    doc = load_doc(root, path)
     if not doc:
         return {}
     distros = doc.get("distros") or {}
@@ -201,16 +204,19 @@ def _parse_probe(text: str) -> dict:
     return got
 
 
-def probe(root: Path, engine: Engine, names: list | None = None) -> list:
+def probe(root: Path, engine: Engine, names: list | None = None, *,
+          path: Path | None = None, out: Path | None = None) -> list:
     """Refresh glibc (and best-effort gcc) by reading each distro's image.
 
-    Rewrites the probed fields into ``config/distros.yaml`` in place, preserving
-    comments.  Returns a list of per-distro result dicts for reporting.
+    If any probed field changed, writes the catalog with the new values (and its
+    comments) to ``out``, by default in place.  ``path`` overrides the root's own
+    catalog.  Returns a list of per-distro result dicts for reporting.
     """
-    doc = load_doc(root)
+    path = path or catalog_path(root)
+    doc = load_doc(root, path)
     if not doc or not doc.get("distros"):
         raise FileNotFoundError(
-            f"no catalog to probe at {catalog_path(root)}")
+            f"no catalog to probe at {path}")
     distros = doc["distros"]
     keys = list(names) if names else list(distros.keys())
     results = []
@@ -246,7 +252,7 @@ def probe(root: Path, engine: Engine, names: list | None = None) -> list:
     if changed:
         _stamp_updated(doc)
         yaml = YAML()
-        with catalog_path(root).open("w") as fh:
+        with (out or path).open("w") as fh:
             yaml.dump(doc, fh)
     return results
 
